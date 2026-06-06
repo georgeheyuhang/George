@@ -1,0 +1,219 @@
+<meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">带视频通话功能主页<style>
+        /* ====== 你原有所有样式保留 ====== */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: "Microsoft Yahei",sans-serif;
+            background: #f4f5f7;
+        }
+
+        /* ====== 新增：视频通话全套样式 ====== */
+        .video-pop {
+          position: fixed;
+          inset: 0;
+          background: rgba(0,0,0,0.8);
+          z-index: 1002;
+          display: none;
+          align-items: center;
+          justify-content: center;
+        }
+        .video-wrap {
+          background: #1a1a1a;
+          padding: 20px;
+          border-radius: 12px;
+          width: min(95%, 860px);
+        }
+        .video-row {
+          display: flex;
+          gap: 12px;
+          margin: 15px 0;
+        }
+        video {
+          background: #000;
+          border-radius: 8px;
+        }
+        #myVideo {
+          width: 200px;
+          height: 140px;
+        }
+        #otherVideo {
+          flex: 1;
+          height: 400px;
+        }
+        .video-buttons {
+          display: flex;
+          gap: 10px;
+          justify-content: center;
+        }
+        .video-buttons button {
+          padding: 8px 16px;
+          border-radius: 30px;
+          border: none;
+          cursor: pointer;
+        }
+        .btn-close-video {
+          background: #f23b3b;
+          color: #fff;
+        }
+        #openVideoBtn {
+          margin-left: 10px;
+          padding: 5px 12px;
+          background: #5865f2;
+          color: white;
+          border: 0;
+          border-radius: 6px;
+          cursor: pointer;
+        }
+    </style>
+<body>
+
+<!-- 顶部导航可放你原有登录栏 -->
+<div style="padding:20px;background:#fff;border-bottom:1px solid #<span</span<button id="openVideoBtn">视频通话</button>
+<!-- ====== 视频通话弹窗（完整新增）====== -->
+<div class="video-pop" id="videoBox">
+<div class="video-wrap">
+    <p style="color:#fff;text-align:center;">固定房间号：share123（两人自动互通）<div class="video-row">
+     <video id="myVideo" autoplay muted playsinline></video>
+      <video id="otherVideo"</video</div><div class="video-buttons">
+<button id="switch</button<button id="switchCam">关闭摄像头</button>
+      <button class="btn-close-video" id="endCall"></button>
+</div>
+ </div<script>
+// ====== 你原有登录、点赞、关注变量（保留兼容）======
+let loginUser = true; // 你原有登录逻辑会覆盖这个
+
+// ====== 视频通话核心配置（固定房间 share123）======
+const FIX_ROOM_ID = "share123";
+
+let localMedia = null;
+let rtcConn = null;
+let micOpen = true;
+let camOpen = true;
+let ws = null;
+
+const videoPopup = document.getElementById("videoBox");
+const localVid = document.getElementById("myVideo");
+const remoteVid = document.getElementById("otherVideo");
+
+// 打开视频通话
+document.getElementById("openVideoBtn").onclick = async () => {
+  if (!loginUser) {
+    alert("请先登录账号再使用视频通话");
+    return;
+  }
+  videoPopup.style.display = "flex";
+  await openCamera();
+  startConnect();
+};
+
+// 关闭通话、释放设备
+function closeAllVideo() {
+  if (localMedia) {
+    localMedia.getTracks().forEach(t => t.stop());
+    localMedia = null;
+  }
+  if (rtcConn) {
+    rtcConn.close();
+    rtcConn = null;
+  }
+  if(ws) ws.close();
+  localVid.srcObject = null;
+  remoteVid.srcObject = null;
+  videoPopup.style.display = "none";
+}
+document.getElementById("endCall").onclick = closeAllVideo;
+
+// 开启摄像头麦克风
+async function openCamera() {
+  try {
+    localMedia = await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: true
+    });
+    localVid.srcObject = localMedia;
+  } catch (err) {
+    alert("请允许摄像头/麦克风权限！必须 HTTPS 打开（GitHub Pages 正常）");
+    console.error(err);
+  }
+}
+
+// 麦克风开关
+document.getElementById("switchMic").onclick = () => {
+  micOpen = !micOpen;
+  localMedia.getAudioTracks()[0].enabled = micOpen;
+  this.innerText = micOpen ? "关闭麦克风" : "开启麦克风";
+};
+
+// 摄像头开关
+document.getElementById("switchCam").onclick = () => {
+  camOpen = !camOpen;
+  localMedia.getVideoTracks()[0].enabled = camOpen;
+  this.innerText = camOpen ? "关闭摄像头" : "开启摄像头";
+};
+
+// WebRTC 完整信令互通（无需数据库、无需后端）
+async function startConnect() {
+  const iceConfig = {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" }
+    ]
+  };
+  rtcConn = new RTCPeerConnection(iceConfig);
+
+  // 推送本地流
+  localMedia.getTracks().forEach(track => {
+    rtcConn.addTrack(track, localMedia);
+  });
+
+  // 接收对方流
+  rtcConn.ontrack = e => {
+    remoteVid.srcObject = e.streams[0];
+  };
+
+  // 连接公共信令服务器
+  ws = new WebSocket("wss://ws.rtc.liumingyao.com");
+
+  ws.onopen = () => {
+    ws.send(JSON.stringify({type:"join",room:FIX_ROOM_ID}));
+  };
+
+  ws.onmessage = async (e) => {
+    let msg = JSON.parse(e.data);
+    if(msg.room !== FIX_ROOM_ID) return;
+
+    if(msg.type === "offer"){
+      await rtcConn.setRemoteDescription(new RTCSessionDescription(msg.data));
+      let ans = await rtcConn.createAnswer();
+      await rtcConn.setLocalDescription(ans);
+      ws.send(JSON.stringify({type:"answer",room:FIX_ROOM_ID,data:ans}));
+    }
+    if(msg.type === "answer"){
+      await rtcConn.setRemoteDescription(new RTCSessionDescription(msg.data));
+    }
+    if(msg.type === "candidate"){
+      await rtcConn.addIceCandidate(new RTCIceCandidate(msg.data));
+    }
+  };
+
+  // 发送网络穿透信息
+  rtcConn.onicecandidate = (e) => {
+    if(!e.candidate || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({type:"candidate",room:FIX_ROOM_ID,data:e.candidate}));
+  };
+
+  // 自动发起通话
+  setTimeout(async ()=>{
+    let offer = await rtcConn.createOffer();
+    await rtcConn.setLocalDescription(offer);
+    ws.send(JSON.stringify({type:"offer",room:FIX_ROOM_ID,data:offer}));
+  },800);
+}
+
+// ====== 这里下方可以放你原来所有的：登录、点赞、关注、全部旧代码</script>
+
+</body>
+</html>
